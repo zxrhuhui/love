@@ -1,0 +1,146 @@
+# Gitee Go 并行构建配置
+# 目标: 仅在代码合并到 release 分支后自动并行构建
+
+version: '1.0'
+name: release-parallel-build
+displayName: Release并行构建流水线
+
+triggers:
+  trigger: auto
+  push:
+    branches:
+      include:
+        - release
+
+variables:
+  PYTHON_VERSION: '3.11'
+
+stages:
+  # ----------------------------------------------------------
+  # 阶段1：Windows x64 构建（已修复 commands 格式）
+  # ----------------------------------------------------------
+  - name: build-windows-x64
+    displayName: Windows x64 构建
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@python
+        name: build_windows_x64
+        displayName: Windows x64 构建任务
+        pythonVersion: ${PYTHON_VERSION}
+        commands:
+          - echo "=========================================="
+          - echo "构建 Windows x64"
+          - echo "=========================================="
+          - python --version
+          - python -m pip install --upgrade pip
+          - pip install -r requirements.txt
+          - pip install pyinstaller
+          - python build_app.py --target windows-x64 --skip-installer
+          - $zipName = "DP采集器-Windows-x64"; if ("${GITEE_TAG}" -ne "") { $zipName = "$zipName-${GITEE_TAG}" } else { $zipName = "$zipName-${GITEE_COMMIT_SHORT}" }; $zipPath = "installer\windows-x64\$zipName.zip"; if (Test-Path $zipPath) { Remove-Item $zipPath }; Compress-Archive -Path "dist\windows-x64\*" -DestinationPath $zipPath; Write-Host "构建完成: $zipPath"
+        artifacts:
+          - name: WINDOWS_ARTIFACT
+            path:
+              - 'dist/windows-x64/**/*'
+              - 'installer/windows-x64/*.zip'
+              - 'installer/windows-x64/*.iss'
+
+  # ----------------------------------------------------------
+  # 阶段2：macOS x86_64 构建
+  # ----------------------------------------------------------
+  - name: build-macos-x64
+    displayName: macOS x86_64 构建
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@python
+        name: build_macos_x64
+        displayName: macOS x86_64 构建任务
+        pythonVersion: ${PYTHON_VERSION}
+        commands:
+          - echo "=========================================="
+          - echo "构建 macOS x86_64"
+          - echo "=========================================="
+          - python3 --version
+          - pip3 install --upgrade pip
+          - pip3 install -r requirements.txt
+          - pip3 install pyinstaller
+          - python3 build_app.py --target macos-x86_64 --skip-installer
+          - DMG_NAME="DP采集器-macOS-x86_64"; if [ -n "${GITEE_TAG}" ]; then DMG_NAME="${DMG_NAME}-${GITEE_TAG}"; else DMG_NAME="${DMG_NAME}-${GITEE_COMMIT_SHORT}"; fi; mkdir -p installer/macos-x86_64; if command -v create-dmg >/dev/null 2>&1; then create-dmg --volname "DP采集器-Intel" --window-pos 200 120 --window-size 640 420 --app-drop-link 440 200 "installer/macos-x86_64/${DMG_NAME}.dmg" "dist/macos-x86_64/DP采集器.app"; else hdiutil create -volname "DP采集器-Intel" -srcfolder "dist/macos-x86_64/DP采集器.app" -ov -format UDZO "installer/macos-x86_64/${DMG_NAME}.dmg"; fi; echo "构建完成: installer/macos-x86_64/${DMG_NAME}.dmg"
+        artifacts:
+          - name: MACOS_X64_ARTIFACT
+            path:
+              - 'dist/macos-x86_64/**/*'
+              - 'installer/macos-x86_64/*.dmg'
+
+  # ----------------------------------------------------------
+  # 阶段3：macOS arm64 构建
+  # ----------------------------------------------------------
+  - name: build-macos-arm64
+    displayName: macOS arm64 构建
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@python
+        name: build_macos_arm64
+        displayName: macOS arm64 构建任务
+        pythonVersion: ${PYTHON_VERSION}
+        commands:
+          - echo "=========================================="
+          - echo "构建 macOS arm64"
+          - echo "=========================================="
+          - python3 --version
+          - pip3 install --upgrade pip
+          - pip3 install -r requirements.txt
+          - pip3 install pyinstaller
+          - python3 build_app.py --target macos-arm64 --skip-installer
+          - DMG_NAME="DP采集器-macOS-arm64"; if [ -n "${GITEE_TAG}" ]; then DMG_NAME="${DMG_NAME}-${GITEE_TAG}"; else DMG_NAME="${DMG_NAME}-${GITEE_COMMIT_SHORT}"; fi; mkdir -p installer/macos-arm64; if command -v create-dmg >/dev/null 2>&1; then create-dmg --volname "DP采集器-Silicon" --window-pos 200 120 --window-size 640 420 --app-drop-link 440 200 "installer/macos-arm64/${DMG_NAME}.dmg" "dist/macos-arm64/DP采集器.app"; else hdiutil create -volname "DP采集器-Silicon" -srcfolder "dist/macos-arm64/DP采集器.app" -ov -format UDZO "installer/macos-arm64/${DMG_NAME}.dmg"; fi; echo "构建完成: installer/macos-arm64/${DMG_NAME}.dmg"
+        artifacts:
+          - name: MACOS_ARM64_ARTIFACT
+            path:
+              - 'dist/macos-arm64/**/*'
+              - 'installer/macos-arm64/*.dmg'
+
+  # ----------------------------------------------------------
+  # 阶段4：汇总产物
+  # ----------------------------------------------------------
+  - name: package-all
+    displayName: 汇总产物
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@python
+        name: collect_artifacts
+        displayName: 收集所有平台产物
+        pythonVersion: ${PYTHON_VERSION}
+        commands:
+          - echo "=========================================="
+          - echo "汇总所有平台产物"
+          - echo "=========================================="
+          - mkdir -p release-packages; cp installer/windows-x64/*.zip release-packages/ 2>/dev/null || true; cp installer/macos-x86_64/*.dmg release-packages/ 2>/dev/null || true; cp installer/macos-arm64/*.dmg release-packages/ 2>/dev/null || true; ls -lh release-packages/
+        artifacts:
+          - name: ALL_ARTIFACTS
+            path:
+              - 'release-packages/**/*'
+
+  # ----------------------------------------------------------
+  # 阶段5：通知
+  # ----------------------------------------------------------
+  - name: notify
+    displayName: 构建完成通知
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@python
+        name: send_notification
+        displayName: 输出构建结果
+        pythonVersion: ${PYTHON_VERSION}
+        commands:
+          - echo "=========================================="
+          - echo "并行构建完成"
+          - echo "=========================================="
+          - echo "分支: ${GITEE_BRANCH}"
+          - echo "提交: ${GITEE_COMMIT_SHORT}"
+          - echo "触发用户: ${GITEE_PIPELINE_TRIGGER_USER}"
+          - echo "构建编号: ${GITEE_PIPELINE_BUILD_NUMBER}"
+          - echo "产物: Windows x64 / macOS x86_64 / macOS arm64"
